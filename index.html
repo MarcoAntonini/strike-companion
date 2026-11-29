@@ -5087,13 +5087,16 @@ async function parseFile(name, buf){
 /* ================= lanes ================= */
 const LANE_DEFS = [
   {id: 'crash', name: 'Crash', notes: [49, 57, 55, 52], color: '#e5a33a'},
-  {id: 'ride', name: 'Ride', notes: [51, 59, 53], color: '#d9c27a'},
+  {id: 'ride', name: 'Ride', notes: [51, 59, 93, 126], color: '#d9c27a'},
+  {id: 'ridebell', name: 'Ride bell', notes: [53, 127], color: '#f0d98a'},
   {id: 'hihat', name: 'Hi-hat', notes: [42, 46, 22, 26], color: '#f2e26b'},
   {id: 'tom1', name: 'Tom 1', notes: [50], color: '#5fd1c8'},
   {id: 'tom2', name: 'Tom 2', notes: [48, 47], color: '#4da3ff'},
   {id: 'tom3', name: 'Tom 3', notes: [45], color: '#7f8cff'},
   {id: 'floor', name: 'Floor tom', notes: [43, 41], color: '#a07bff'},
-  {id: 'snare', name: 'Snare', notes: [38, 40, 37], color: '#ff7a7a'},
+  {id: 'snare', name: 'Snare', notes: [38, 40], color: '#ff7a7a'},
+  {id: 'sstick', name: 'Snare side stick', notes: [37, 31], color: '#ff9a9a'},
+  {id: 'rimshot', name: 'Snare rim shot', notes: [91], color: '#ff5a8a'},
   {id: 'kick', name: 'Kick', notes: [36, 35], color: '#ff9f5a'},
   {id: 'hhp', name: 'HH pedal', notes: [44], color: '#9aa7b5'},
 ];
@@ -5501,6 +5504,7 @@ const CYM = {
 };
 function synthDrum(lane, midi, when, vel, ctx){
   const a = ctx || audioCtx(), live = !ctx, bus = drumBus(a), k = Math.max(0.1, Math.min(1, vel / 127));
+  if (lane === 'ridebell'){ lane = 'ride'; midi = 53; } else if (lane === 'sstick'){ lane = 'snare'; midi = 37; } else if (lane === 'rimshot'){ lane = 'snare'; midi = 91; }
   const hum = (x, p) => x * (1 + (Math.random() * 2 - 1) * p);                    // no two hits are identical
   const v = Math.pow(k, 1.15) * hum(1, 0.06), br = 0.55 + 0.45 * k;               // harder hit = louder and brighter
   const PAN = {kick: 0, snare: -0.06, hihat: -0.38, hhp: -0.38, tom1: -0.22, tom2: 0.06, tom3: 0.24, floor: 0.4, crash: midi === 57 ? 0.42 : -0.5, ride: 0.52};
@@ -5572,7 +5576,7 @@ function synthDrum(lane, midi, when, vel, ctx){
   }
 }
 /* ---------- sounds taken from a kit (samples of the instruments assigned to its pads) ---------- */
-const DEFAULT_PAD = {kick:'K1H ', snare:'S1H ', hihat:'H1B ', hhp:'H1F ', tom1:'T1H ', tom2:'T2H ', tom3:'T3H ', floor:'T4H ', crash:'C1B ', ride:'R1B '};
+const DEFAULT_PAD = {ridebell:'R1D ', sstick:'S1R ', rimshot:'S1H ', kick:'K1H ', snare:'S1H ', hihat:'H1B ', hhp:'H1F ', tom1:'T1H ', tom2:'T2H ', tom3:'T3H ', floor:'T4H ', crash:'C1B ', ride:'R1B '};
 const kitKey = (it) => it.src.kind + '|' + it.path;
 let skit = null;                                                   // the chosen kit: {key, kit, paths, pads:[{i,id,name,inst}]}
 async function loadSKit(key){
@@ -6019,8 +6023,10 @@ function drawRoll(){
 }
 
 /* ---------- drum notation (percussion staff) synchronised with the playhead ---------- */
-const STAFF_POS = {crash: 10, hihat: 9, ride: 8, tom1: 7, tom2: 6, tom3: 4, floor: 3, snare: 5, kick: 1, hhp: -1};
-const CROSS = new Set(['crash', 'hihat', 'ride', 'hhp']);
+const STAFF_POS = {crash: 10, hihat: 9, ride: 8, ridebell: 8, sstick: 5, rimshot: 5, tom1: 7, tom2: 6, tom3: 4, floor: 3, snare: 5, kick: 1, hhp: -1};
+const CROSS = new Set(['crash', 'hihat', 'ride', 'sstick', 'hhp']);
+const DIAM = new Set(['ridebell', 'rimshot']);                    // diamond note heads: ride bell, snare rim shot
+function diamond(g, x, y, r){ g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r * 0.85, y); g.lineTo(x, y + r); g.lineTo(x - r * 0.85, y); g.closePath(); g.stroke(); }
 /* orange strip above the notation: the bars selected to loop. Same time scale as the staff */
 function drawSel(){
   const c = $('prSel'); c.style.display = '';
@@ -6064,8 +6070,11 @@ const kitLit = {};                                                  // zone id -
 let kitSig = '', kitSigAt = 0, kitZones = {}, kitLastP = null;
 function zoneFor(lane, midi){
   switch (lane){
+    case 'ridebell': return 'R1D ';
+    case 'sstick': return 'S1R ';
+    case 'rimshot': return ['S1R ', 'S1H '];
     case 'kick': return 'K1H ';
-    case 'snare': return (midi === 37 || midi === 40) ? 'S1R ' : 'S1H ';
+    case 'snare': return midi === 40 ? 'S1R ' : 'S1H ';
     case 'hihat': return 'H1B ';
     case 'hhp': return 'H1F ';
     case 'tom1': return 'T1H '; case 'tom2': return 'T2H '; case 'tom3': return 'T3H '; case 'floor': return 'T4H ';
@@ -6074,7 +6083,7 @@ function zoneFor(lane, midi){
   }
   return null;
 }
-function lightZone(lane, midi, col){ const z = zoneFor(lane, midi); if (z) kitLit[z] = {t0: performance.now(), col}; }
+function lightZone(lane, midi, col){ const z = zoneFor(lane, midi); if (!z) return; for (const id of [].concat(z)) kitLit[id] = {t0: performance.now(), col}; }
 let kitPicKey = '', kitWhy = '';
 function buildKitSvgScreen(){          // the Kit Screen Creator picture (same as the Kit Editor), with transparent zones that light up
   if (typeof KSC === 'undefined' || typeof screenLayout !== 'function'){ kitWhy = 'Kit Screen Creator not available'; return false; }
@@ -6178,7 +6187,8 @@ function drawStaff(){
       ctx.globalAlpha = outL ? 0.1 : off ? 0.3 : 1;
       const col = colour(e, pendingOnly); ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = 1.6;
       if (pos >= 10 || pos <= -2){ ctx.strokeStyle = '#4a5560'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x - 9, Y(pos - (pos % 2)) + .5); ctx.lineTo(x + 9, Y(pos - (pos % 2)) + .5); ctx.stroke(); ctx.strokeStyle = col; ctx.lineWidth = 1.6; }
-      if (CROSS.has(e.lane)){ ctx.beginPath(); ctx.moveTo(x - 4.5, y - 4.5); ctx.lineTo(x + 4.5, y + 4.5); ctx.moveTo(x + 4.5, y - 4.5); ctx.lineTo(x - 4.5, y + 4.5); ctx.stroke(); if (e.midi === 46){ ctx.beginPath(); ctx.arc(x, y - 11, 2.6, 0, 7); ctx.stroke(); } }
+      if (DIAM.has(e.lane)){ ctx.lineWidth = 1.8; diamond(ctx, x, y, 6); }
+      else if (CROSS.has(e.lane)){ ctx.beginPath(); ctx.moveTo(x - 4.5, y - 4.5); ctx.lineTo(x + 4.5, y + 4.5); ctx.moveTo(x + 4.5, y - 4.5); ctx.lineTo(x - 4.5, y + 4.5); ctx.stroke(); if (e.midi === 46){ ctx.beginPath(); ctx.arc(x, y - 11, 2.6, 0, 7); ctx.stroke(); } }
       else { ctx.beginPath(); ctx.ellipse(x, y, 6, 4.4, -0.35, 0, 7); ctx.fill(); }
       if (e.opt){ ctx.font = '13px system-ui'; ctx.textAlign = 'center'; ctx.fillText('(', x - 9, y + 5); ctx.fillText(')', x + 9, y + 5); }
       if (e.accent){                                                           // accent ">" (or heavy "^") on the side opposite to the stem, as in the Guitar Pro score
@@ -6236,7 +6246,8 @@ function drawStaff(){
     if (!h.lane){ ctx.save(); ctx.translate(x, Y(-5)); ctx.rotate(Math.PI / 4); ctx.fillRect(-3.5, -3.5, 7, 7); ctx.restore(); continue; }       // a pad that is not in the score at all: marker under the staff
     const pos = STAFF_POS[h.lane] != null ? STAFF_POS[h.lane] : 2, y = Y(pos);                                                                    // otherwise on the line of the pad that was hit, drawn like a written note
     if (pos >= 10 || pos <= -2){ ctx.strokeStyle = '#4a5560'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x - 9, Y(pos - (pos % 2)) + .5); ctx.lineTo(x + 9, Y(pos - (pos % 2)) + .5); ctx.stroke(); ctx.strokeStyle = CLS_COL.extra; }
-    if (CROSS.has(h.lane)){ ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(x - 4.5, y - 4.5); ctx.lineTo(x + 4.5, y + 4.5); ctx.moveTo(x + 4.5, y - 4.5); ctx.lineTo(x - 4.5, y + 4.5); ctx.stroke(); }
+    if (DIAM.has(h.lane)){ ctx.lineWidth = 1.8; diamond(ctx, x, y, 6); }
+    else if (CROSS.has(h.lane)){ ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(x - 4.5, y - 4.5); ctx.lineTo(x + 4.5, y + 4.5); ctx.moveTo(x + 4.5, y - 4.5); ctx.lineTo(x - 4.5, y + 4.5); ctx.stroke(); }
     else { ctx.beginPath(); ctx.ellipse(x, y, 6, 4.4, -0.35, 0, 7); ctx.fill(); }
   }
   // playhead + timing window
@@ -6638,7 +6649,8 @@ function exportPdf(){
       const pos = STAFF_POS[e.lane] != null ? STAFF_POS[e.lane] : 2, xx = xOf(e.t), yy = Y(pos), col = colorOf(e);
       if (pos >= 10 || pos <= -2){ g.strokeStyle = ink; g.lineWidth = 1.2; g.beginPath(); g.moveTo(xx - 10, Y(pos - (pos % 2))); g.lineTo(xx + 10, Y(pos - (pos % 2))); g.stroke(); }
       g.strokeStyle = g.fillStyle = col; g.lineWidth = 2.6;
-      if (CROSS.has(e.lane)){ g.beginPath(); g.moveTo(xx - 5, yy - 5); g.lineTo(xx + 5, yy + 5); g.moveTo(xx + 5, yy - 5); g.lineTo(xx - 5, yy + 5); g.stroke(); if (e.midi === 46){ g.lineWidth = 1.8; g.beginPath(); g.arc(xx, yy - 12, 3, 0, 7); g.stroke(); } }
+      if (DIAM.has(e.lane)){ g.lineWidth = 2.2; diamond(g, xx, yy, 7); }
+      else if (CROSS.has(e.lane)){ g.beginPath(); g.moveTo(xx - 5, yy - 5); g.lineTo(xx + 5, yy + 5); g.moveTo(xx + 5, yy - 5); g.lineTo(xx - 5, yy + 5); g.stroke(); if (e.midi === 46){ g.lineWidth = 1.8; g.beginPath(); g.arc(xx, yy - 12, 3, 0, 7); g.stroke(); } }
       else { g.beginPath(); g.ellipse(xx, yy, 6.6, 4.8, -0.35, 0, 7); g.fill(); g.strokeStyle = 'rgba(0,0,0,.45)'; g.lineWidth = 1; g.stroke(); }
       if (e.st === 'miss'){ g.strokeStyle = CLS_COL.miss; g.lineWidth = 1.6; g.beginPath(); g.arc(xx, yy, 10.5, 0, 7); g.stroke(); }
       if (e.accent){ const ad = (e.lane === 'kick' || e.lane === 'hhp') ? -1 : 1, ay = yy + ad * 15; g.strokeStyle = ink; g.lineWidth = 1.8; g.beginPath(); if (e.accent > 1){ g.moveTo(xx - 5, ay + 3.5); g.lineTo(xx, ay - 4); g.lineTo(xx + 5, ay + 3.5); } else { g.moveTo(xx - 6, ay - 4); g.lineTo(xx + 6, ay); g.lineTo(xx - 6, ay + 4); } g.stroke(); }
@@ -6676,7 +6688,7 @@ function exportPdf(){
       drawBar(evBar[b.k], xOf, y0);
       for (const h of sess.hits){ if (h.ev || h.bar !== b.k || !h.lane) continue; const pos = STAFF_POS[h.lane] != null ? STAFF_POS[h.lane] : 2, hx = Math.max(bx + 6, Math.min(bx + bwid - 8, xOf(h.P))), hy = Y(pos); g.strokeStyle = g.fillStyle = CLS_COL.extra;   // extra pads, purple, on the line of the pad that was hit
         if (pos >= 10 || pos <= -2){ g.strokeStyle = ink; g.lineWidth = 1.2; g.beginPath(); g.moveTo(hx - 10, Y(pos - (pos % 2))); g.lineTo(hx + 10, Y(pos - (pos % 2))); g.stroke(); g.strokeStyle = CLS_COL.extra; }
-        if (CROSS.has(h.lane)){ g.lineWidth = 2.6; g.beginPath(); g.moveTo(hx - 5, hy - 5); g.lineTo(hx + 5, hy + 5); g.moveTo(hx + 5, hy - 5); g.lineTo(hx - 5, hy + 5); g.stroke(); } else { g.beginPath(); g.ellipse(hx, hy, 6.6, 4.8, -0.35, 0, 7); g.fill(); } }
+        if (DIAM.has(h.lane)){ g.lineWidth = 2.2; diamond(g, hx, hy, 7); } else if (CROSS.has(h.lane)){ g.lineWidth = 2.6; g.beginPath(); g.moveTo(hx - 5, hy - 5); g.lineTo(hx + 5, hy + 5); g.moveTo(hx + 5, hy - 5); g.lineTo(hx - 5, hy + 5); g.stroke(); } else { g.beginPath(); g.ellipse(hx, hy, 6.6, 4.8, -0.35, 0, 7); g.fill(); } }
       g.strokeStyle = '#52606d'; g.lineWidth = bi === sys.bars.length - 1 && last && b === inR[inR.length - 1] ? 2.6 : 1.5; g.beginPath(); g.moveTo(bx + bwid, Y(8)); g.lineTo(bx + bwid, Y(0)); g.stroke();
       bx += bwid;
     });
