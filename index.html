@@ -3039,7 +3039,7 @@ function saveDialog(kind, folders, defFolder, defName){
     const dlg = $('dlgSave'), isInst = kind==='instrument';
     $('saveTitle').textContent = isInst ? 'Save user instrument to SD card' : 'Save user kit to SD card';
     $('saveFolderLbl').style.display = '';
-    $('saveFolder').style.display = isInst ? '' : 'none';
+    $('saveFolder').style.display = 'none';
     $('saveFolderPick').style.display = '';
     $('saveFolderLbl').textContent = isInst ? 'Folder in Instruments' : 'Folder in Kits';
     $('dlFolders').innerHTML = folders.map(f=>`<option value="${esc(f)}">`).join('');
@@ -3059,10 +3059,9 @@ function saveDialog(kind, folders, defFolder, defName){
       if (name.length > 26) return $('saveErr').textContent = 'Names can be at most 26 characters.';
       if (BAD_NAME.test(name)) return $('saveErr').textContent = 'A name can’t contain \\ / : * ? " < > |';
       if (isInst){
-        if (!folder) return $('saveErr').textContent = 'Instruments must be inside a folder (the module shows one folder level).';
-        if (BAD_NAME.test(folder)) return $('saveErr').textContent = 'Use a single folder name (no / or \\).';
+        if (!folder) return $('saveErr').textContent = 'Pick a folder in Instruments.';
       }
-      if (!isInst && folder){
+      if (folder){
         const segs = folder.split(/[\\/]+/).filter(Boolean);
         if (segs.some(g=>BAD_NAME.test(g) || g==='.' || g==='..')) return $('saveErr').textContent = 'Folder names can’t contain : * ? " < > | or be . / ..';
         return done({folder: segs.join('/'), name, segs});
@@ -4618,12 +4617,14 @@ $('instSave').onclick = async () => {
 $('instSaveAs').onclick = async () => {
   if (!IT.inst || !checkInstBeforeSave()) return;
   const sd = sdSource(); if (!sd) return alert('Open the SD card first: user instruments are saved there.');
-  const folders = [...new Set(sd.insts.map(i=>i.rel.split('/').slice(0,-1).join('/')).filter(Boolean))].sort();
-  const defFolder = IT.item.src?.kind==='sd' ? IT.item.rel.split('/').slice(0,-1).join('/') : 'User';
+  let diskDirs = []; try { const idr = await findDirCI(sd.root, 'Instruments'); if (idr) diskDirs = await listSubdirs(idr); } catch(e){ console.warn('Instruments folder scan failed', e); }
+  const relI = (i) => relAfter(i.path, 'Instruments').split('/').slice(0,-1);
+  const folders = [...new Set([...diskDirs, ...sd.insts.flatMap(i => { const p = relI(i), o = []; for (let k = 1; k <= p.length; k++) o.push(p.slice(0,k).join('/')); return o; })].filter(Boolean))].sort();
+  const defFolder = IT.item.src?.kind==='sd' ? relI(IT.item).join('/') : 'User';
   const r = await saveDialog('instrument', folders, defFolder, IT.item.isNew ? 'My Instrument' : (IT.item.src?.kind==='sd' ? IT.item.name+' copy' : IT.item.name));
   if (!r) return;
   try {
-    const it = await writeSdFile(sd, ['Instruments', r.folder, r.name+'.sin'], instBytes());
+    const it = await writeSdFile(sd, ['Instruments', ...r.segs, r.name+'.sin'], instBytes());
     if (!it) return;
     if (!sd.insts.includes(it)) sd.insts.push(it);
     instDirty.delete(itemKey(IT.item)); IT.item = null; rebuildLibrary(); await openInst(it);
