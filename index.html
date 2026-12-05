@@ -1290,6 +1290,11 @@ input.pr-ren{width:96px;font:inherit;font-weight:600;background:#0a0d12;color:#f
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button type="button" id="askCancel">Cancel</button><button type="submit" id="askOk" class="primary">OK</button></div>
   </form>
 </dialog>
+<dialog id="dlgMove">
+  <h2 style="margin-top:0" id="mvTitle">Move</h2>
+  <div class="form"><label>Destination folder</label><select id="mvSel" style="min-width:260px"></select></div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px"><button id="mvCancel">Cancel</button><button id="mvOk" class="primary">Move</button></div>
+</dialog>
 <dialog id="dlgSave">
   <h2 style="margin-top:0" id="saveTitle">Save to SD card</h2>
   <div class="form">
@@ -3091,6 +3096,30 @@ function ctxFor(kind){
       rebuildLibrary();
     } catch(e){ alert('Could not copy: ' + e.message); }
   };
+  const moveItem = async (it) => {
+    const sd = sdSource(); if (!sd || !canWrite(it)) return;
+    if ((kind === 'kits' ? KT.item : IT.item) === it) return alert('This ' + U.noun + ' is open in the editor. Open another one first, then move it.');
+    userExtra(kind);
+    const cur = it.path.split('/').slice(1, -1).join('/'), all = new Set(sd.dirs[kind]);
+    for (const x of sd[kind]){ const p = x.path.split('/').slice(1, -1); for (let k = 1; k <= p.length; k++) all.add(p.slice(0, k).join('/')); }
+    const dests = [...all].filter(d => d !== cur).sort(); if (kind === 'kits' && cur) dests.unshift('');
+    if (!dests.length) return alert('There is no other folder: create one first (right-click → New folder).');
+    const dlg = $('dlgMove'); $('mvTitle').textContent = `Move “${it.name}” to…`;
+    $('mvSel').innerHTML = dests.map(d => `<option value="${esc(d)}">${d ? esc(d) : '(Kits root)'}</option>`).join('');
+    const dest = await new Promise(res => { $('mvOk').onclick = () => { dlg.close(); res($('mvSel').value); }; $('mvCancel').onclick = () => { dlg.close(); res(null); }; dlg.oncancel = () => res(null); dlg.showModal(); });
+    if (dest == null) return;
+    try {
+      const parts = it.path.split('/'), file = parts.at(-1), newParts = [U.top, ...dest.split('/').filter(Boolean), file];
+      const src = await sdDirAt(sd, parts.slice(0, -1), false), tgt = await sdDirAt(sd, newParts.slice(0, -1), true); if (!src || !tgt) throw new Error('folder not found');
+      let exists = true; try { await tgt.getFileHandle(file); } catch { exists = false; }
+      if (exists) return alert(`A file named ${file} already exists in ${newParts.slice(0, -1).join('/')}. Rename or delete it first.`);
+      const bytes = await it.read();
+      const fh = await tgt.getFileHandle(file, {create:true}); await writeHandle(fh, bytes);
+      await src.removeEntry(file);
+      const made = mkItem(sd, newParts.join('/'), fileReader(fh), fh);
+      sd[kind].splice(0, sd[kind].length, ...sd[kind].filter(x => x !== it), made); rebuildLibrary();
+    } catch(e){ alert('Could not move: ' + e.message); }
+  };
   const delFolder = async (sub) => {
     const sd = sdSource(); if (!sd) return;
     if (!confirm(`Delete the folder ${U.top}/${sub.join('/')}?\n\nOnly an empty folder can be deleted.`)) return;
@@ -3101,7 +3130,7 @@ function ctxFor(kind){
   return (ev, t) => {
     const sd = sdSource(); if (!sd) return ctxMenu(ev, [{label:'Open the SD card first (File menu)', fn:() => {}}]);
     if (t.item){ if (!canWrite(t.item)) return ctxMenu(ev, [{label:'Read-only: only user files on the SD card can be changed', fn:() => {}}]); const sub = itemGroups(t.item).slice(1);
-      return ctxMenu(ev, [{label:'New folder here…', fn:() => newFolder(sub)}, {label:`Copy this ${U.noun}`, fn:() => copyItem(t.item)}, {label:`Delete this ${U.noun}…`, danger:true, fn:() => delItem(t.item)}]); }
+      return ctxMenu(ev, [{label:'New folder here…', fn:() => newFolder(sub)}, {label:`Copy this ${U.noun}`, fn:() => copyItem(t.item)}, {label:`Move this ${U.noun} to a folder…`, fn:() => moveItem(t.item)}, {label:`Delete this ${U.noun}…`, danger:true, fn:() => delItem(t.item)}]); }
     if (t.groups && t.groups[0] !== U.label) return ctxMenu(ev, [{label:'Read-only: only the user folders on the SD card can be changed', fn:() => {}}]);
     if (t.groups && t.groups[0] === U.label){ const sub = t.groups.slice(1);
       return ctxMenu(ev, [{label:'New folder inside…', fn:() => newFolder(sub)}].concat(sub.length ? [{label:'Delete this folder (if empty)…', danger:true, fn:() => delFolder(sub)}] : [])); }
