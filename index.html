@@ -165,6 +165,10 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .iconbtn{padding:2px 7px;font-size:12px}
 #zmap{height:240px;cursor:crosshair}
 .tree .tnode{padding:4px 8px;cursor:pointer;color:var(--muted);font-size:12px;letter-spacing:.3px;border-bottom:1px solid #161a1f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none}
+.ctxm{position:fixed;z-index:99999;background:#1b2128;border:1px solid #3a4553;border-radius:8px;padding:4px;min-width:200px;box-shadow:0 8px 24px rgba(0,0,0,.5);font-size:13px}
+.ctxm div{padding:6px 10px;border-radius:5px;cursor:pointer;color:var(--text)}
+.ctxm div:hover{background:#2a3340}
+.ctxm div.danger{color:#ff8a8a}
 .tree .tnode:hover{color:var(--text);background:#151a20}
 .tree .tnode .tc{font:11px var(--mono);color:#5c6672;margin-left:4px}
 .tree .tnode.top{color:var(--text);font-weight:600;background:var(--panel2);position:sticky;top:0;z-index:1}
@@ -1285,6 +1289,11 @@ input.pr-ren{width:96px;font:inherit;font-weight:600;background:#0a0d12;color:#f
     <input type="text" id="askIn" style="width:100%" autocomplete="off">
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button type="button" id="askCancel">Cancel</button><button type="submit" id="askOk" class="primary">OK</button></div>
   </form>
+</dialog>
+<dialog id="dlgMove">
+  <h2 style="margin-top:0" id="mvTitle">Move</h2>
+  <div class="form"><label>Destination folder</label><select id="mvSel" style="min-width:260px"></select></div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px"><button id="mvCancel">Cancel</button><button id="mvOk" class="primary">Move</button></div>
 </dialog>
 <dialog id="dlgSave">
   <h2 style="margin-top:0" id="saveTitle">Save to SD card</h2>
@@ -2946,9 +2955,11 @@ function renderTree(host, items, o){
   const words = (o.filter||'').trim().toLowerCase().split(/\s+/).filter(Boolean);
   const hay = (it) => (it.path+' '+(it.ref||'')).toLowerCase();
   const show = items.filter(it => words.every(w => hay(it).includes(w)) && (!o.cat || o.cat.test(it.path)));
-  if (!show.length){ host.innerHTML = `<div class="it muted">${items.length ? 'Nothing matches.' : (o.empty||'Nothing loaded.')}</div>`; return; }
+  const extra = (o.extra && !words.length && !o.cat) ? o.extra : [];
+  if (!show.length && !extra.length){ host.innerHTML = `<div class="it muted">${items.length ? 'Nothing matches.' : (o.empty||'Nothing loaded.')}</div>`; return; }
   const root = {kids:new Map(), items:[], count:0};
   for (const it of show){ let n = root; for (const g of itemGroups(it)){ if (!n.kids.has(g)) n.kids.set(g, {name:g, kids:new Map(), items:[], count:0, all:[]}); n = n.kids.get(g); n.count++; n.all.push(it); } n.items.push(it); }
+  for (const gs of extra){ let n = root; for (const g of gs){ if (!n.kids.has(g)) n.kids.set(g, {name:g, kids:new Map(), items:[], count:0, all:[]}); n = n.kids.get(g); } }   // empty folders (no counts)
   const nodeAll = new Map();
   const searching = words.length>0 || !!o.cat;
   if (o.cur && o.state._cur !== o.cur) { o.state._cur = o.cur; let key=''; for (const g of itemGroups(o.cur)){ key += '/'+g; o.state.add(key); } }   // open the path to the selection only when the selection changes, so its folders can still be closed by hand
@@ -2972,6 +2983,12 @@ function renderTree(host, items, o){
   if (rows > LIM) html += `<div class="it muted">${rows-LIM} more: type a few more letters.</div>`;
   const sc = host.scrollTop; host.innerHTML = html; host.scrollTop = sc;
   host.querySelectorAll('.tnode').forEach(el => el.onclick = (e) => { const k = el.dataset.key; if (e.target.dataset.fchk != null){ e.stopPropagation(); o.onFolder(nodeAll.get(k)); return; } if (searching) return; o.state.has(k) ? o.state.delete(k) : o.state.add(k); renderTree(host, items, o); });
+  if (o.onCtx) host.oncontextmenu = (e) => {
+    const t = e.target.closest('.it[data-i],.tnode'); e.preventDefault();
+    if (!t) return o.onCtx(e, {});
+    if (t.dataset.i != null) return o.onCtx(e, {item: items[+t.dataset.i]});
+    o.onCtx(e, {groups: t.dataset.key.split('/').slice(1)});
+  };
   host.querySelectorAll('.it[data-i]').forEach(el => {
     const it = items[+el.dataset.i];
     el.onclick = (e) => { if (e.target.dataset.play!=null){ o.onPlay(it); return; } if (e.target.dataset.assign!=null){ o.onAssign(it); return; } o.onPick(it); };
@@ -3033,6 +3050,92 @@ function askText(msg, def){
     d.onclose = () => res(out);
     d.showModal(); $('askIn').focus(); $('askIn').select();
   });
+}
+/* ---------- right-click menu on the user kits / user instruments lists: new folder, delete ---------- */
+const USER_DIRS = {kits: {top:'Kits', label:'USER KITS', noun:'kit'}, insts: {top:'Instruments', label:'USER INSTRUMENTS', noun:'instrument'}};
+function ctxMenu(ev, entries){
+  document.querySelectorAll('.ctxm').forEach(m => m.remove());
+  const m = document.createElement('div'); m.className = 'ctxm';
+  for (const en of entries){ const d = document.createElement('div'); d.textContent = en.label; if (en.danger) d.className = 'danger'; d.onclick = () => { m.remove(); en.fn(); }; m.appendChild(d); }
+  document.body.appendChild(m);
+  m.style.left = Math.min(ev.clientX, innerWidth - 230) + 'px'; m.style.top = Math.min(ev.clientY, innerHeight - m.offsetHeight - 8) + 'px';
+  const off = (e) => { if (!m.contains(e.target)) m.remove(); document.removeEventListener('mousedown', off, true); }; setTimeout(() => document.addEventListener('mousedown', off, true), 0);
+}
+async function sdDirAt(sd, parts, create){ let d = sd.root; for (const n of parts){ d = (await findDirCI(d, n)) || (create ? await d.getDirectoryHandle(n, {create:true}) : null); if (!d) return null; } return d; }
+function userExtra(kind){ const sd = sdSource(); if (!sd) return []; if (!sd.dirs){ sd.dirs = {kits:new Set(), insts:new Set()}; sd.scanned = 0; }
+  if (!sd.scanned){ sd.scanned = 1; (async () => { for (const k of ['kits','insts']){ try { const d = await sdDirAt(sd, [USER_DIRS[k].top], false); if (d) for (const x of await listSubdirs(d)) sd.dirs[k].add(x); } catch(e){ console.warn('folder scan', e); } } renderKitList(); renderInstList(); })(); }
+  return [...sd.dirs[kind]].map(r => [USER_DIRS[kind].label, ...r.split('/')]); }
+function ctxFor(kind){
+  const U = USER_DIRS[kind], rerender = () => { renderKitList(); renderInstList(); renderKitBrowser(); };
+  const newFolder = async (sub) => {
+    const sd = sdSource(); if (!sd) return;
+    const name = (await askText('New folder in ' + U.top + (sub.length ? '/' + sub.join('/') : '') + ':', ''))?.trim(); if (!name) return;
+    if (BAD_NAME.test(name) || name === '.' || name === '..') return alert('A folder name can\u2019t contain \\ / : * ? " < > |');
+    try { await sdDirAt(sd, [U.top, ...sub, name], true); userExtra(kind); sd.dirs[kind].add([...sub, name].join('/')); const key = [''].concat(U.label, sub).join('/'); TREE_OPEN[kind].add(key); if (kind === 'insts') TREE_OPEN.kb.add(key); rerender(); }
+    catch(e){ alert('Could not create the folder: ' + e.message); }
+  };
+  const delItem = async (it) => {
+    const sd = sdSource(); if (!sd || !canWrite(it)) return;
+    if ((kind === 'kits' ? KT.item : IT.item) === it) return alert('This ' + U.noun + ' is open in the editor. Open another one first, then delete it.');
+    if (!confirm(`Delete ${it.path} from the SD card?\n\nThis cannot be undone` + (LIB.backupDir ? ' (a backup copy is saved first).' : '.'))) return;
+    try {
+      const parts = it.path.split('/'), dir = await sdDirAt(sd, parts.slice(0, -1), false); if (!dir) throw new Error('folder not found');
+      if (LIB.backupDir && !await backupOriginal(it, await it.read())) return;
+      await dir.removeEntry(parts.at(-1));
+      sd[kind].splice(0, sd[kind].length, ...sd[kind].filter(x => x !== it)); rebuildLibrary();
+    } catch(e){ alert('Could not delete: ' + e.message); }
+  };
+  const copyItem = async (it) => {
+    const sd = sdSource(); if (!sd || !canWrite(it)) return;
+    try {
+      const parts = it.path.split('/'), file = parts.at(-1), ext = file.slice(file.lastIndexOf('.')), base = file.slice(0, file.lastIndexOf('.')), dir = await sdDirAt(sd, parts.slice(0, -1), false); if (!dir) throw new Error('folder not found');
+      const taken = new Set(); for await (const [n] of dir.entries()) taken.add(n.toLowerCase());
+      let nm = '', k = 1; do { const suf = k === 1 ? ' copy' : ' copy ' + k; nm = base.slice(0, 26 - suf.length) + suf; k++; } while (taken.has((nm + ext).toLowerCase()));
+      const made = await writeSdFile(sd, [...parts.slice(0, -1), nm + ext], await it.read()); if (!made) return;
+      if (!sd[kind].includes(made)) sd[kind].push(made);
+      rebuildLibrary();
+    } catch(e){ alert('Could not copy: ' + e.message); }
+  };
+  const moveItem = async (it) => {
+    const sd = sdSource(); if (!sd || !canWrite(it)) return;
+    if ((kind === 'kits' ? KT.item : IT.item) === it) return alert('This ' + U.noun + ' is open in the editor. Open another one first, then move it.');
+    userExtra(kind);
+    const cur = it.path.split('/').slice(1, -1).join('/'), all = new Set(sd.dirs[kind]);
+    for (const x of sd[kind]){ const p = x.path.split('/').slice(1, -1); for (let k = 1; k <= p.length; k++) all.add(p.slice(0, k).join('/')); }
+    const dests = [...all].filter(d => d !== cur).sort(); if (kind === 'kits' && cur) dests.unshift('');
+    if (!dests.length) return alert('There is no other folder: create one first (right-click → New folder).');
+    const dlg = $('dlgMove'); $('mvTitle').textContent = `Move “${it.name}” to…`;
+    $('mvSel').innerHTML = dests.map(d => `<option value="${esc(d)}">${d ? esc(d) : '(Kits root)'}</option>`).join('');
+    const dest = await new Promise(res => { $('mvOk').onclick = () => { dlg.close(); res($('mvSel').value); }; $('mvCancel').onclick = () => { dlg.close(); res(null); }; dlg.oncancel = () => res(null); dlg.showModal(); });
+    if (dest == null) return;
+    try {
+      const parts = it.path.split('/'), file = parts.at(-1), newParts = [U.top, ...dest.split('/').filter(Boolean), file];
+      const src = await sdDirAt(sd, parts.slice(0, -1), false), tgt = await sdDirAt(sd, newParts.slice(0, -1), true); if (!src || !tgt) throw new Error('folder not found');
+      let exists = true; try { await tgt.getFileHandle(file); } catch { exists = false; }
+      if (exists) return alert(`A file named ${file} already exists in ${newParts.slice(0, -1).join('/')}. Rename or delete it first.`);
+      const bytes = await it.read();
+      const fh = await tgt.getFileHandle(file, {create:true}); await writeHandle(fh, bytes);
+      await src.removeEntry(file);
+      const made = mkItem(sd, newParts.join('/'), fileReader(fh), fh);
+      sd[kind].splice(0, sd[kind].length, ...sd[kind].filter(x => x !== it), made); rebuildLibrary();
+    } catch(e){ alert('Could not move: ' + e.message); }
+  };
+  const delFolder = async (sub) => {
+    const sd = sdSource(); if (!sd) return;
+    if (!confirm(`Delete the folder ${U.top}/${sub.join('/')}?\n\nOnly an empty folder can be deleted.`)) return;
+    try { const par = await sdDirAt(sd, [U.top, ...sub.slice(0, -1)], false); if (!par) throw new Error('folder not found'); await par.removeEntry(sub.at(-1));   // fails if it is not empty
+      for (const d of [...sd.dirs[kind]]) if (d === sub.join('/') || d.startsWith(sub.join('/') + '/')) sd.dirs[kind].delete(d); rerender(); }
+    catch(e){ alert(e && e.name === 'InvalidModificationError' ? 'The folder is not empty: delete or move what is inside first.' : 'Could not delete the folder: ' + e.message); }
+  };
+  return (ev, t) => {
+    const sd = sdSource(); if (!sd) return ctxMenu(ev, [{label:'Open the SD card first (File menu)', fn:() => {}}]);
+    if (t.item){ if (!canWrite(t.item)) return ctxMenu(ev, [{label:'Read-only: only user files on the SD card can be changed', fn:() => {}}]); const sub = itemGroups(t.item).slice(1);
+      return ctxMenu(ev, [{label:'New folder here…', fn:() => newFolder(sub)}, {label:`Copy this ${U.noun}`, fn:() => copyItem(t.item)}, {label:`Move this ${U.noun} to a folder…`, fn:() => moveItem(t.item)}, {label:`Delete this ${U.noun}…`, danger:true, fn:() => delItem(t.item)}]); }
+    if (t.groups && t.groups[0] !== U.label) return ctxMenu(ev, [{label:'Read-only: only the user folders on the SD card can be changed', fn:() => {}}]);
+    if (t.groups && t.groups[0] === U.label){ const sub = t.groups.slice(1);
+      return ctxMenu(ev, [{label:'New folder inside…', fn:() => newFolder(sub)}].concat(sub.length ? [{label:'Delete this folder (if empty)…', danger:true, fn:() => delFolder(sub)}] : [])); }
+    if (!t.groups && !t.item) return ctxMenu(ev, [{label:'New folder…', fn:() => newFolder([])}]);
+  };
 }
 function saveDialog(kind, folders, defFolder, defName){
   return new Promise(res => {
@@ -3140,7 +3243,7 @@ async function playInst(inst, vel, ped, layer, key){
 const KT = {item:null, kit:null, orig:null, paths:null, origPaths:null, pad:0, preview:false, target:0};
 const kitDirty = new Set();
 const KB = {pending:null};
-function renderKitList(){ renderTree($('kitList'), LIB.kits, {filter:$('kitFilter').value, cur:KB.pending || KT.item, state:TREE_OPEN.kits, dirtyKey:it=>kitDirty.has(itemKey(it)),
+function renderKitList(){ renderTree($('kitList'), LIB.kits, {extra:userExtra('kits'), onCtx:ctxFor('kits'), filter:$('kitFilter').value, cur:KB.pending || KT.item, state:TREE_OPEN.kits, dirtyKey:it=>kitDirty.has(itemKey(it)),
   onPick: it => { KB.pending = it; showPickSize(it); renderKitList(); },
   onDbl: it => { closeKitBrowser(); openKit(it); },
   empty:'Connect the Strike drives (File → Connect Strike drives…) to list kits.', badge: it => {
@@ -3542,7 +3645,7 @@ let kbCat = null;
 function renderKitBrowser(){
   renderChips($('kbChips'), kbCat, c => { kbCat = c; renderKitBrowser(); });
   const cur = KT.kit ? LIB.instMap.get((KT.paths[KT.pad][KT.target]||'').toLowerCase()) : null;
-  renderTree($('kbList'), LIB.insts, {filter:$('kbFilter').value, cat: kbCat==null ? null : CATS[kbCat][1], cur, state:TREE_OPEN.kb,
+  renderTree($('kbList'), LIB.insts, {extra:userExtra('insts'), onCtx:ctxFor('insts'), filter:$('kbFilter').value, cat: kbCat==null ? null : CATS[kbCat][1], cur, state:TREE_OPEN.kb,
     empty:'Open the internal drive and the SD card to browse instruments.',
     onPick: it => { if ($('kbPreview').checked) previewInstrument(it.ref); },
     onPlay: it => previewInstrument(it.ref),
@@ -3984,7 +4087,7 @@ const canWrite = (item) => !!(item && item.src && item.src.kind==='sd' && item.h
 let instCat = null;
 function renderInstList(){
   renderChips($('instChips'), instCat, c => { instCat = c; renderInstList(); });
-  renderTree($('instList'), LIB.insts, {filter:$('instFilter').value, cat: instCat==null ? null : CATS[instCat][1], cur:IT.item, state:TREE_OPEN.insts,
+  renderTree($('instList'), LIB.insts, {extra:userExtra('insts'), onCtx:ctxFor('insts'), filter:$('instFilter').value, cat: instCat==null ? null : CATS[instCat][1], cur:IT.item, state:TREE_OPEN.insts,
     dirtyKey:it=>instDirty.has(itemKey(it)), onPick:openInst, empty:'Open the internal drive and the SD card to list instruments.',
     onPlay: it => previewInstrument(it.ref)});
 }
