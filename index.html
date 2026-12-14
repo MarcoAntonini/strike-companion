@@ -133,6 +133,9 @@ td.changed,div.changed{background:var(--changed);box-shadow:inset 3px 0 0 var(--
 .dist-foot #distMsg{min-height:1.3em;flex:1}
 @media (max-width:900px){.dist-body{grid-template-columns:1fr;overflow:auto}}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;max-width:640px;width:calc(100% - 32px)}
+#dlgMsg,#dlgYes{width:fit-content;min-width:280px;max-width:min(520px,calc(100% - 32px));padding:18px 22px}
+#dlgMsg .row,#dlgYes .row{margin-top:16px}
+#msgBody,#yesBody{overflow-wrap:anywhere}
 dialog::backdrop{background:rgba(0,0,0,.6)}
 .form{display:grid;grid-template-columns:1fr auto;gap:8px 14px;align-items:center}
 .zone-legend{display:flex;flex-wrap:wrap;gap:8px;font-size:12px}
@@ -1288,11 +1291,11 @@ input.pr-ren{width:96px;font:inherit;font-weight:600;background:#0a0d12;color:#f
     <div class="row"><button type="button" id="distClose">Close</button><button type="button" id="distGo" class="primary">Copy settings</button></div>
   </div>
 </dialog>
-<dialog id="dlgMsg" style="min-width:380px;max-width:70vw">
+<dialog id="dlgMsg">
   <div id="msgBody" style="white-space:pre-wrap;line-height:1.5;max-height:60vh;overflow:auto"></div>
   <div class="row" style="justify-content:flex-end;margin-top:14px"><button id="msgOk" class="primary">OK</button></div>
 </dialog>
-<dialog id="dlgYes" style="min-width:380px;max-width:70vw">
+<dialog id="dlgYes">
   <div id="yesBody" style="white-space:pre-wrap;line-height:1.5;max-height:60vh;overflow:auto"></div>
   <div class="row" style="justify-content:flex-end;margin-top:14px"><button id="yesNo">Cancel</button><button id="yesOk" class="primary">OK</button></div>
 </dialog>
