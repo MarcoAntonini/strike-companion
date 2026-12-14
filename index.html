@@ -133,6 +133,9 @@ td.changed,div.changed{background:var(--changed);box-shadow:inset 3px 0 0 var(--
 .dist-foot #distMsg{min-height:1.3em;flex:1}
 @media (max-width:900px){.dist-body{grid-template-columns:1fr;overflow:auto}}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;max-width:640px;width:calc(100% - 32px)}
+#dlgMsg,#dlgYes{width:fit-content;min-width:280px;max-width:min(520px,calc(100% - 32px));padding:18px 22px}
+#dlgMsg .row,#dlgYes .row{margin-top:16px}
+#msgBody,#yesBody{overflow-wrap:anywhere}
 dialog::backdrop{background:rgba(0,0,0,.6)}
 .form{display:grid;grid-template-columns:1fr auto;gap:8px 14px;align-items:center}
 .zone-legend{display:flex;flex-wrap:wrap;gap:8px;font-size:12px}
@@ -147,6 +150,11 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .list .it{padding:5px 10px;cursor:pointer;border-bottom:1px solid #161a1f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .list .it:hover{background:#151a20}
 .list .it.sel{background:#14304d;color:#fff}
+.list .it.bad{color:#ff8a8a}
+.list .it.bad::before{content:"⚠ "}
+.prb-kit{padding:8px 4px;border-bottom:1px solid #2a3340}
+.prb-kit b{cursor:pointer;color:#7cc4ff}
+.prb-kit div{margin:2px 0 0 14px;color:#c9d1d9;font-size:12px}
 .list .it.dirty::after{content:" ●";color:var(--warn)}
 .pad-tbl tr.sel td{background:#14304d}
 .pad-tbl tr{cursor:pointer}
@@ -871,7 +879,7 @@ input.pr-ren{width:96px;font:inherit;font-weight:600;background:#0a0d12;color:#f
 
 <!-- kit browser (the Editor's ≡ kit menu) -->
 <div class="overlay hidden" id="kitBrowserDlg"><div class="box">
-  <div class="ph">KITS <span style="flex:1"></span><button class="iconbtn" id="kitCheckAll" title="Work out the sample memory of every kit and flag the ones over 200 MB">Check sizes</button></div>
+  <div class="ph">KITS <span style="flex:1"></span><button class="iconbtn" id="kitCheckAll" title="Work out the sample memory of every kit and flag the ones over 200 MB">Check sizes</button> <button class="iconbtn" id="kitCheckMissing" title="Find kits that are unreadable or use instruments / samples that cannot be found" style="margin-left:6px">Find broken kits</button></div>
   <div class="pb">
     <input type="text" id="kitFilter" class="searchbox" placeholder="Search kits…">
     <div class="list tree" id="kitList" style="height:55vh;margin-top:8px"></div>
@@ -1283,12 +1291,25 @@ input.pr-ren{width:96px;font:inherit;font-weight:600;background:#0a0d12;color:#f
     <div class="row"><button type="button" id="distClose">Close</button><button type="button" id="distGo" class="primary">Copy settings</button></div>
   </div>
 </dialog>
+<dialog id="dlgMsg">
+  <div id="msgBody" style="white-space:pre-wrap;line-height:1.5;max-height:60vh;overflow:auto"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px"><button id="msgOk" class="primary">OK</button></div>
+</dialog>
+<dialog id="dlgYes">
+  <div id="yesBody" style="white-space:pre-wrap;line-height:1.5;max-height:60vh;overflow:auto"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px"><button id="yesNo">Cancel</button><button id="yesOk" class="primary">OK</button></div>
+</dialog>
 <dialog id="dlgAsk">
   <form method="dialog" id="askForm">
     <p id="askMsg" style="margin-top:0;white-space:pre-wrap;max-width:460px"></p>
     <input type="text" id="askIn" style="width:100%" autocomplete="off">
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button type="button" id="askCancel">Cancel</button><button type="submit" id="askOk" class="primary">OK</button></div>
   </form>
+</dialog>
+<dialog id="dlgProblems" style="min-width:560px;max-width:80vw">
+  <h2 style="margin-top:0">Kit check</h2>
+  <div id="prbBody" style="max-height:60vh;overflow:auto;font-size:13px"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:14px"><button id="prbCopy">Copy report</button><button id="prbClose" class="primary">Close</button></div>
 </dialog>
 <dialog id="dlgMove">
   <h2 style="margin-top:0" id="mvTitle">Move</h2>
@@ -2050,7 +2071,7 @@ async function loadAppSettings(file){
   if (!d || d.app !== 'Strike Companion' || typeof d.settings !== 'object') return alert('This is not a Strike Companion settings file.');
   const keys = Object.keys(d.settings);
   if (!keys.length) return alert('The file contains no settings.');
-  if (!confirm(`Load ${keys.length} settings groups (${keys.join(', ')}) saved on ${String(d.saved||'').slice(0,10)}?\nThey replace the current ones and the page reloads.`)) return;
+  if (!await askYes(`Load ${keys.length} settings groups (${keys.join(', ')}) saved on ${String(d.saved||'').slice(0,10)}?\nThey replace the current ones and the page reloads.`)) return;
   for (const k of keys) { try { localStorage.setItem('sc.'+k, typeof d.settings[k] === 'string' && !/^["{\[]/.test(d.settings[k]) && false ? d.settings[k] : JSON.stringify(d.settings[k])); } catch {} }
   location.reload();
 }
@@ -2085,7 +2106,7 @@ async function runCmd(c){
     case 'lock': lockInternal(true); break;
     case 'autounlock': store.set('autoUnlock', !store.get('autoUnlock', true)); $('mAuto').classList.toggle('on', store.get('autoUnlock', true)); break;
     case 'reconnect': { const n = await reconnectDrives(true); if (!n) info('<p>No remembered drives could be opened. Use <b>File → Connect Strike drives…</b>.</p>'); break; }
-    case 'disconnectall': { if (!LIB.sources.length){ setStatus('Nothing is connected.'); break; } if (!confirm('Disconnect the SD card, the internal drive and every content update (.bin)?\n\nA kit already open stays on screen (save it first if you changed it); the remembered drives are kept so you can reconnect them.')) break; LIB.sources = []; rebuildLibrary(); setStatus('All drives and content updates disconnected.'); break; }
+    case 'disconnectall': { if (!LIB.sources.length){ setStatus('Nothing is connected.'); break; } if (!await askYes('Disconnect the SD card, the internal drive and every content update (.bin)?\n\nA kit already open stays on screen (save it first if you changed it); the remembered drives are kept so you can reconnect them.')) break; LIB.sources = []; rebuildLibrary(); setStatus('All drives and content updates disconnected.'); break; }
     case 'forget': await IDB.set('internal', null); await IDB.set('sd', null); REMEMBERED.internal = REMEMBERED.sd = null; renderLibBars(); setStatus('Remembered drives forgotten.'); break;
     case 'savecfg': saveAppSettings(); break;
     case 'loadcfg': { const f = await pickFiles('.json', false); if (f[0]) loadAppSettings(f[0]); break; }
@@ -2256,7 +2277,7 @@ const DBG = (() => {
 setTimeout(() => {
   if (!$('dbgFolder')) return;
   $('dbgFolder').onclick = () => DBG.folder();
-  $('dbgClear').onclick = () => { if (confirm('Clear the log on screen (and in the file)?')) DBG.clear(); };
+  $('dbgClear').onclick = async () => { if (await askYes('Clear the log on screen (and in the file)?')) DBG.clear(); };
   $('dbgMark').onclick = async () => { const t = await askText('Note to add to the log (e.g. "changed snare rim instrument now"):'); if (t) DBG.note(t); };
 }, 0);
 function onMidi(ev){
@@ -2553,12 +2574,12 @@ function loadTrig(msg, name){
   renderTrig();
 }
 function readTrigFile(file){
-  file.arrayBuffer().then(buf => {
+  file.arrayBuffer().then(async buf => {
     let bytes = new Uint8Array(buf);
     let msgs = bytes[0]===0xF0 ? SC.extractSysex(bytes) : SC.extractSysex(SC.hexTextToBytes(new TextDecoder().decode(bytes)));
     const dumps = msgs.filter(SC.isTrigDump);
     if (!dumps.length) return alert(`No trigger dump (F0 00 00 0E 48 0D … F7) found in ${file.name}.` + (msgs.length?` Found ${msgs.length} other SysEx message(s).`:''));
-    if (dumps.length>1 && !confirm(`${file.name} holds ${dumps.length} trigger dumps. Load the last one?`)) return;
+    if (dumps.length>1 && !await askYes(`${file.name} holds ${dumps.length} trigger dumps. Load the last one?`)) return;
     loadTrig(dumps[dumps.length-1], file.name);
   });
 }
@@ -2569,7 +2590,7 @@ $('btnWaitDump').onclick = () => {
   $('btnWaitDump').textContent = T.waiting ? 'Waiting… (press SysEx Send on the module)' : 'Receive from module';
   if (T.waiting && !midi) connectMidi();
 };
-$('selOrder').onchange = () => { if (T.msg){ const keep = isDirty(); if (keep && !confirm('Re-decoding discards your edits. Continue?')) { $('selOrder').value=T.order; return; } loadTrig(T.msg, T.name); } };
+$('selOrder').onchange = async () => { if (T.msg){ const keep = isDirty(); if (keep && !await askYes('Re-decoding discards your edits. Continue?')) { $('selOrder').value=T.order; return; } loadTrig(T.msg, T.name); } };
 const isDirty = () => T.data && T.orig && T.data.some((b,i)=>b!==T.orig[i]);
 
 function fieldInput(f, val, onSet){
@@ -2682,10 +2703,10 @@ $('btnSaveHex').onclick = () => {
   const m = encoded(), lines=[]; for (let i=0;i<m.length;i+=16) lines.push(Array.from(m.slice(i,i+16),SC.hex2).join(' '));
   download(`${baseName()}_${stamp()}.txt`, lines.join('\r\n')+'\r\n', 'text/plain');
 };
-$('btnSendTrig').onclick = () => {
+$('btnSendTrig').onclick = async () => {
   const out = getOut(); if (!out) return;
   const list = T.changes.length ? T.changes.slice(0,25).join('\n') + (T.changes.length>25?`\n…and ${T.changes.length-25} more`:'') : '(no changes — resends the loaded settings)';
-  if (!confirm(`Send trigger settings to “${out.name}”?\n\n${list}\n\nTip: keep an unedited .syx as a backup first.`)) return;
+  if (!await askYes(`Send trigger settings to “${out.name}”?\n\n${list}\n\nTip: keep an unedited .syx as a backup first.`)) return;
   try { out.send(Array.from(encoded())); alert('Sent ' + encoded().length + ' bytes.'); }
   catch(err){ alert('Send failed: '+err.message); }
 };
@@ -2834,8 +2855,8 @@ async function scanRoot(root, want, ask){
   if (!src.insts.length) for (const it of src.kits.slice(0, 10)){ try { const k = SC.parseKit(await it.read()); for (const x of k.strs){ if (!x) continue; if (x.startsWith(':')) colon++; else plain++; } } catch {} }
   const looks = colon > plain ? 'sd' : (plain > 0 ? 'internal' : null);
   src.kind = want || looks || 'sd';
-  if (ask && want && looks && looks!==want && !confirm(`This looks like the ${looks==='sd'?'SD card':'internal drive'} (from how its instruments refer to samples), but you opened it as the ${want==='sd'?'SD card':'internal drive'}. Keep it as the ${want==='sd'?'SD card':'internal drive'}?`)) src.kind = looks;
-  if (!src.kits.length && !src.insts.length && ask && !confirm(`“${root.name}” has no Kits or Instruments folder with Strike files. Use it anyway?`)){ setStatus(); return null; }
+  if (ask && want && looks && looks!==want && !await askYes(`This looks like the ${looks==='sd'?'SD card':'internal drive'} (from how its instruments refer to samples), but you opened it as the ${want==='sd'?'SD card':'internal drive'}. Keep it as the ${want==='sd'?'SD card':'internal drive'}?`)) src.kind = looks;
+  if (!src.kits.length && !src.insts.length && ask && !await askYes(`“${root.name}” has no Kits or Instruments folder with Strike files. Use it anyway?`)){ setStatus(); return null; }
   src.readRoot = root;
   if (src.kind==='internal') src.root = null;   // preset content is never written
   REMEMBERED[src.kind] = root; IDB.set(src.kind, root);
@@ -2849,7 +2870,7 @@ async function connectStrike(){
   const k1 = await openDrive(null); if (!k1) return;
   const other = k1==='sd' ? 'internal' : 'sd';
   if (!LIB.sources.some(s=>s.kind===other || (other==='internal' && s.kind==='bin'))){
-    if (confirm(`Found the ${k1==='sd'?'SD card (user content)':'internal drive (preset content)'}.\n\nNow select the other Strike drive: the ${other==='sd'?'SD card':'internal drive'}. In the folder picker choose the drive itself.`)) await openDrive(other);
+    if (await askYes(`Found the ${k1==='sd'?'SD card (user content)':'internal drive (preset content)'}.\n\nNow select the other Strike drive: the ${other==='sd'?'SD card':'internal drive'}. In the folder picker choose the drive itself.`)) await openDrive(other);
   }
 }
 async function reconnectDrives(interactive){
@@ -3004,10 +3025,10 @@ const itemKey = (it) => (it.src ? it.src.kind : '') + '|' + it.path;
 /* Writing to the drive: optional backup of the original to a PC folder first */
 async function backupOriginal(item, bytes){
   if (!LIB.backupDir){
-    if (confirm('Before overwriting, pick a folder on your PC where originals are backed up (recommended).\n\nCancel = no backup.')){
+    if (await askYes('Before overwriting, pick a folder on your PC where originals are backed up (recommended).\n\nCancel = no backup.')){
       try { LIB.backupDir = await showDirectoryPicker({mode:'readwrite', id:'strike-backups', startIn:'documents'}); renderLibBars(); } catch {}
     }
-    if (!LIB.backupDir && !confirm('Overwrite without a backup?')) return false;
+    if (!LIB.backupDir && !await askYes('Overwrite without a backup?')) return false;
   }
   if (LIB.backupDir){
     const fh = await LIB.backupDir.getFileHandle((item.src ? KIND_LABEL[item.src.kind]+'__' : '') + item.path.replace(/[\/\\]/g,'__') + '.' + stamp() + '.bak', {create:true});
@@ -3041,6 +3062,23 @@ const writableSources = () => LIB.sources.filter(s=>s.root);
 const sdSource = () => LIB.sources.find(s=>s.kind==='sd' && s.root) || null;
 const BAD_NAME = /[\\/:*?"<>|]/;
 /* in-page replacement for window.prompt() (Electron has no prompt()) — resolves to the text, or null on cancel */
+/* alert() as an in-page dialog (the browser's alert box is not shown reliably in Electron); several messages queue up */
+const msgQueue = [];
+window.alert = (m) => {
+  msgQueue.push(String(m)); if (msgQueue.length > 1) return;
+  const d = $('dlgMsg'), next = () => { if (!msgQueue.length) return; $('msgBody').textContent = msgQueue[0]; if (!d.open) d.showModal(); $('msgOk').focus(); };
+  d.onclose = () => { msgQueue.shift(); next(); };
+  $('msgOk').onclick = () => d.close();
+  next();
+};
+/* confirm() as an in-page dialog: resolves true on OK, false on Cancel / Esc */
+function askYes(msg){
+  return new Promise(res => {
+    const d = $('dlgYes'); $('yesBody').textContent = String(msg); let out = false;
+    $('yesOk').onclick = () => { out = true; d.close(); }; $('yesNo').onclick = () => d.close();
+    d.onclose = () => res(out); d.showModal(); $('yesOk').focus();
+  });
+}
 function askText(msg, def){
   return new Promise(res => {
     const d = $('dlgAsk'); $('askMsg').textContent = msg; $('askIn').value = def == null ? '' : def;
@@ -3077,7 +3115,7 @@ function ctxFor(kind){
   const delItem = async (it) => {
     const sd = sdSource(); if (!sd || !canWrite(it)) return;
     if ((kind === 'kits' ? KT.item : IT.item) === it) return alert('This ' + U.noun + ' is open in the editor. Open another one first, then delete it.');
-    if (!confirm(`Delete ${it.path} from the SD card?\n\nThis cannot be undone` + (LIB.backupDir ? ' (a backup copy is saved first).' : '.'))) return;
+    if (!await askYes(`Delete ${it.path} from the SD card?\n\nThis cannot be undone` + (LIB.backupDir ? ' (a backup copy is saved first).' : '.'))) return;
     try {
       const parts = it.path.split('/'), dir = await sdDirAt(sd, parts.slice(0, -1), false); if (!dir) throw new Error('folder not found');
       if (LIB.backupDir && !await backupOriginal(it, await it.read())) return;
@@ -3122,7 +3160,7 @@ function ctxFor(kind){
   };
   const delFolder = async (sub) => {
     const sd = sdSource(); if (!sd) return;
-    if (!confirm(`Delete the folder ${U.top}/${sub.join('/')}?\n\nOnly an empty folder can be deleted.`)) return;
+    if (!await askYes(`Delete the folder ${U.top}/${sub.join('/')}?\n\nOnly an empty folder can be deleted.`)) return;
     try { const par = await sdDirAt(sd, [U.top, ...sub.slice(0, -1)], false); if (!par) throw new Error('folder not found'); await par.removeEntry(sub.at(-1));   // fails if it is not empty
       for (const d of [...sd.dirs[kind]]) if (d === sub.join('/') || d.startsWith(sub.join('/') + '/')) sd.dirs[kind].delete(d); rerender(); }
     catch(e){ alert(e && e.name === 'InvalidModificationError' ? 'The folder is not empty: delete or move what is inside first.' : 'Could not delete the folder: ' + e.message); }
@@ -3183,7 +3221,7 @@ async function writeSdFile(sd, parts, bytes){
   const path = parts.join('/');
   const prev = [...sd.kits, ...sd.insts].find(i=>i.path.toLowerCase()===path.toLowerCase());
   if (exists){
-    if (!confirm(`${path} already exists on the SD card. Overwrite it?`)) return null;
+    if (!await askYes(`${path} already exists on the SD card. Overwrite it?`)) return null;
     const fh0 = await dir.getFileHandle(fname);
     if (!await backupOriginal(prev || {src:sd, path}, new Uint8Array(await (await fh0.getFile()).arrayBuffer()))) return null;
   }
@@ -3243,7 +3281,7 @@ async function playInst(inst, vel, ped, layer, key){
 const KT = {item:null, kit:null, orig:null, paths:null, origPaths:null, pad:0, preview:false, target:0};
 const kitDirty = new Set();
 const KB = {pending:null};
-function renderKitList(){ renderTree($('kitList'), LIB.kits, {extra:userExtra('kits'), onCtx:ctxFor('kits'), filter:$('kitFilter').value, cur:KB.pending || KT.item, state:TREE_OPEN.kits, dirtyKey:it=>kitDirty.has(itemKey(it)),
+function renderKitList(){ renderTree($('kitList'), LIB.kits, {extra:userExtra('kits'), onCtx:ctxFor('kits'), rowClass: it => kitBad.has(itemKey(it)) ? ' bad' : '', filter:$('kitFilter').value, cur:KB.pending || KT.item, state:TREE_OPEN.kits, dirtyKey:it=>kitDirty.has(itemKey(it)),
   onPick: it => { KB.pending = it; showPickSize(it); renderKitList(); },
   onDbl: it => { closeKitBrowser(); openKit(it); },
   empty:'Connect the Strike drives (File → Connect Strike drives…) to list kits.', badge: it => {
@@ -3273,7 +3311,7 @@ $('btnEditFx').onclick = () => { KT.fx = !KT.fx; showFx(); };
 function showFx(){ $('btnEditFx').classList.toggle('on', !!KT.fx); $('fxView').classList.toggle('hidden', !KT.fx); $('padView').classList.toggle('hidden', !!KT.fx); renderPadTabs(); }
 $('kitFilter').oninput = renderKitList;
 async function openKit(item){
-  if (KT.item && kitIsDirty() && !confirm('Discard unsaved changes to this kit?')) return;
+  if (KT.item && kitIsDirty() && !await askYes('Discard unsaved changes to this kit?')) return;
   let kit; try { kit = SC.parseKit(await item.read()); } catch(e){ alert(`${item.path}: ${e.message}`); return; }
   KT.item = item; KT.kit = kit;
   KT.orig = {header: Uint8Array.from(kit.header), pads: kit.pads.map(p=>Uint8Array.from(p))};
@@ -3574,7 +3612,7 @@ function renderArrange(){
     if ($('arrDetach')) $('arrDetach').onchange = () => { const rid = def.z.rim; LAYOUT.detached[rid] = true; if (!LAYOUT.names[rid]) LAYOUT.names[rid] = 'Splash'; ARR.sel = 'det:'+rid; saveLayout(); drawKitSvg(); renderArrange(); renderPadTabs(); renderPadDetail(); };
     if ($('arrAttach')) $('arrAttach').onclick = () => { const rid = p.z.all; delete LAYOUT.detached[rid]; delete LAYOUT.names[rid]; delete LAYOUT.pos[p.id]; ARR.sel = def.id; saveLayout(); drawKitSvg(); renderArrange(); renderPadTabs(); renderPadDetail(); };
   }
-  $('arrReset').onclick = () => { if (!confirm('Put every drum and cymbal back in the standard layout and remove your names?')) return; LAYOUT = {pos:{}, names:{}, detached:{}}; saveLayout(); ARR.sel = null; drawKitSvg(); renderArrange(); renderPadTabs(); renderPadDetail(); };
+  $('arrReset').onclick = async () => { if (!await askYes('Put every drum and cymbal back in the standard layout and remove your names?')) return; LAYOUT = {pos:{}, names:{}, detached:{}}; saveLayout(); ARR.sel = null; drawKitSvg(); renderArrange(); renderPadTabs(); renderPadDetail(); };
   $('arrDone').onclick = () => { ARR.on = false; ARR.sel = null; drawKitSvg(); renderArrange(); };
 }
 $('kitPedalClosed').checked = HHCLOSED.on; $('kitPedalClosed').onchange = () => { HHCLOSED.on = $('kitPedalClosed').checked; store.set('hhClosedPedal', HHCLOSED.on); };
@@ -3595,9 +3633,9 @@ function renderPadTabs(){
 }
 $('padPlay').onclick = () => KT.kit && playPad(KT.pad, 100, 0);
 $('padPlayM').onclick = () => KT.kit && playOnModule(KT.kit.pads[KT.pad][52], 100, SC.kitPadId(KT.kit.pads[KT.pad]));
-function newKit(){
+async function newKit(){
   const tmpl = KT.kit || null;
-  if (KT.item && kitIsDirty() && !confirm('You will lose any unsaved changes. Are you sure you would like to create a new kit file?')) return;
+  if (KT.item && kitIsDirty() && !await askYes('You will lose any unsaved changes. Are you sure you would like to create a new kit file?')) return;
   const base = tmpl ? {header: Uint8Array.from(tmpl.header), pads: tmpl.pads.map(p=>Uint8Array.from(p)), strs: [], order: []} : null;
   if (!base){ info('<p>Open any kit first (it is used as the template for pad notes and settings), then choose <b>File → New</b>.</p>'); return; }
   for (const r of base.pads) for (const L of [4,24]){ r[L]=0xFF; r[L+1]=0xFF; for (let j=2;j<20;j++) r[L+j]=0; r[L+16]=127; }
@@ -3687,7 +3725,7 @@ function renderPadDetailInner(){
     if (KT.paths[i][k2]!==KT.origPaths[i][k2]) inp.style.background = 'var(--changed)';
     inp.onchange = async () => {
       const v = inp.value.trim() || null;
-      if (v && !LIB.instMap.has(v.toLowerCase()) && !k.strs.includes(v) && !confirm(`“${v}” is not in the open library. Use it anyway? (The module needs Instruments/${v.replace(/^:/,'')} on its ${isSdRef(v)?'SD card':'internal drive'}.)`)){ inp.value = KT.paths[i][k2]||''; return; }
+      if (v && !LIB.instMap.has(v.toLowerCase()) && !k.strs.includes(v) && !await askYes(`“${v}” is not in the open library. Use it anyway? (The module needs Instruments/${v.replace(/^:/,'')} on its ${isSdRef(v)?'SD card':'internal drive'}.)`)){ inp.value = KT.paths[i][k2]||''; return; }
       await setLayerInst(i, k2, v);
     };
     inp.onfocus = () => { if (KT.target!==k2){ KT.target = k2; markTarget(); } };
@@ -3819,7 +3857,7 @@ function kitDownload(){ if (KT.kit) download(`${KT.item.name}.skt`, kitBytes(), 
 $('kitSave').onclick = async () => {
   if (!canWrite(KT.item)) return;
   const d = kitDiff(); if (!d.length) return alert('No changes to save.');
-  if (!confirm(`Overwrite ${KT.item.path} on the SD card?\n\n${d.slice(0,20).join('\n')}${d.length>20?`\n…and ${d.length-20} more`:''}${KT.ram>KIT_RAM_LIMIT?'\n\n⚠ This kit is over the 200 MB sample memory limit.':''}`)) return;
+  if (!await askYes(`Overwrite ${KT.item.path} on the SD card?\n\n${d.slice(0,20).join('\n')}${d.length>20?`\n…and ${d.length-20} more`:''}${KT.ram>KIT_RAM_LIMIT?'\n\n⚠ This kit is over the 200 MB sample memory limit.':''}`)) return;
   try {
     const orig = await KT.item.read();
     if (!await backupOriginal(KT.item, orig)) return;
@@ -3845,7 +3883,7 @@ function distOptions(){
 const DIST_SRC_OPEN = new Set(), DIST_TGT_OPEN = new Set();
 async function distributeOpen(){
   if (!LIB.kits.length) return alert('No kits are loaded: open the internal drive or the SD card (File menu) first.');
-  if (KT.kit && kitIsDirty() && !confirm('The kit open in the Kit Editor has unsaved changes. If it is one of the targets, they will be lost. Continue?')) return;
+  if (KT.kit && kitIsDirty() && !await askYes('The kit open in the Kit Editor has unsaved changes. If it is one of the targets, they will be lost. Continue?')) return;
   const D = $('dlgDist'), OPT = distOptions(), sel = new Set(), kitsSel = new Set(), padsSel = new Set(SC.PAD_IDS);
   let src = (KT.item && LIB.kits.includes(KT.item)) ? KT.item : LIB.kits[0];
   const msg = (t, bad) => { $('distMsg').textContent = t; $('distMsg').style.color = bad ? 'var(--warn)' : 'var(--muted)'; };
@@ -3922,7 +3960,7 @@ async function distributeOpen(){
   $('distGo').onclick = async () => {
     const chosen = OPT.filter(x => sel.has(x.id)), targets = LIB.kits.filter(it => kitsSel.has(key(it)) && canWrite(it) && it !== src);
     const needsPads = chosen.some(x => x.kind !== 'hdr');
-    if (!confirm(`Copy ${chosen.length} setting${chosen.length>1?'s':''}${needsPads?` on ${padsSel.size} pad${padsSel.size>1?'s':''}`:''} from “${src.name}” into ${targets.length} kit${targets.length>1?'s':''}?\n\nEach target is backed up first and then overwritten.`)) return;
+    if (!await askYes(`Copy ${chosen.length} setting${chosen.length>1?'s':''}${needsPads?` on ${padsSel.size} pad${padsSel.size>1?'s':''}`:''} from “${src.name}” into ${targets.length} kit${targets.length>1?'s':''}?\n\nEach target is backed up first and then overwritten.`)) return;
     $('distGo').disabled = true; msg('Working…');
     try { const res = await distributeRun(src, targets, chosen, padsSel); msg(res.msg, res.bad); }
     catch(e){ msg('Failed: ' + e.message, true); }
@@ -3966,7 +4004,7 @@ async function distributeRun(srcItem, targets, chosen, pads){
 $('kitSaveAs').onclick = async () => {
   if (!KT.kit) return;
   const sd = sdSource(); if (!sd) return alert('Open the SD card first: user kits are saved there.');
-  if (KT.ram>KIT_RAM_LIMIT && !confirm('This kit is over the 200 MB sample memory limit; the module will warn “Kit is too large” and some samples will stay silent. Save anyway?')) return;
+  if (KT.ram>KIT_RAM_LIMIT && !await askYes('This kit is over the 200 MB sample memory limit; the module will warn “Kit is too large” and some samples will stay silent. Save anyway?')) return;
   let diskDirs = []; try { const kd = await findDirCI(sd.root, 'Kits'); if (kd) diskDirs = await listSubdirs(kd); } catch(e){ console.warn('Kits folder scan failed', e); }
   const kFolders = [...new Set([...diskDirs, ...sd.kits.flatMap(k=>{ const p=relAfter(k.path,'Kits').split('/').slice(0,-1), o=[]; for(let i=1;i<=p.length;i++) o.push(p.slice(0,i).join('/')); return o; })].filter(Boolean))].sort();
   const kDef = KT.item.src?.kind==='sd' ? relAfter(KT.item.path,'Kits').split('/').slice(0,-1).join('/') : '';
@@ -4061,6 +4099,36 @@ async function calcKitRam(){
 }
 let ramTimer = null;
 const scheduleKitRam = () => { clearTimeout(ramTimer); ramTimer = setTimeout(calcKitRam, 250); };
+const kitBad = new Map();   // itemKey(kit) → list of problems
+$('kitCheckMissing').onclick = async () => {
+  const b = $('kitCheckMissing'); b.disabled = true; kitBad.clear();
+  await ensureSamples();
+  const list = LIB.kits.filter(it => it.src && it.src.kind === 'sd'); let n = 0;
+  const hasInternal = LIB.sources.some(x => x.kind !== 'sd' && x.kind !== 'files');
+  for (const it of list){
+    b.textContent = `Checking ${++n}/${list.length}…`;
+    const probs = [];
+    try {
+      const k = SC.parseKit(await it.read()); const seenI = new Set(), seenS = new Set();
+      for (const p of k.pads) for (const layer of [4, 24]){
+        const ref = SC.kitLayerInst(k, p, layer); if (!ref || seenI.has(ref.toLowerCase())) continue; seenI.add(ref.toLowerCase());
+        let inst = null; try { inst = await loadInst(ref); } catch(e){ probs.push(`Instrument unreadable: ${ref}`); continue; }
+        if (!inst){ probs.push(`Instrument not found: ${ref}`); continue; }
+        for (const z of inst.zones){ const sref = SC.zoneSample(inst, z); if (!sref || seenS.has(sref.toLowerCase())) continue; seenS.add(sref.toLowerCase());
+          if (await sampleRamBytes(sref) == null) probs.push(`Sample missing: ${sref}  (in ${ref})`); }
+      }
+    } catch(e){ probs.push('Kit file unreadable: ' + (e.message || e)); }
+    if (probs.length) kitBad.set(itemKey(it), {it, probs});
+    if (n % 5 === 0){ renderKitList(); await new Promise(r => setTimeout(r)); }
+  }
+  renderKitList(); b.disabled = false; b.textContent = 'Find broken kits';
+  const rows = [...kitBad.values()];
+  $('prbBody').innerHTML = `<p class="muted" style="margin-top:0">${list.length} user kit(s) checked on the SD card: <b>${rows.length}</b> with problems${rows.length ? ' (marked ⚠ in the list)' : ''}.` + (hasInternal ? '' : ' <br>The internal drive is not open, so kits using factory instruments are reported as missing: open it (File menu) and check again.') + '</p>' +
+    rows.map(r => `<div class="prb-kit"><b data-k="${esc(itemKey(r.it))}">${esc(r.it.path)}</b>${r.probs.slice(0, 12).map(x => `<div>${esc(x)}</div>`).join('')}${r.probs.length > 12 ? `<div>…and ${r.probs.length - 12} more</div>` : ''}</div>`).join('');
+  $('prbBody').querySelectorAll('b[data-k]').forEach(e => e.onclick = () => { const r = kitBad.get(e.dataset.k); if (r){ $('dlgProblems').close(); $('kitBrowserDlg').classList.add('hidden'); openKit(r.it); } });
+  $('prbCopy').onclick = () => navigator.clipboard?.writeText(rows.map(r => r.it.path + '\n  ' + r.probs.join('\n  ')).join('\n\n') || 'No problems found.');
+  $('prbClose').onclick = () => $('dlgProblems').close(); $('dlgProblems').showModal();
+};
 $('kitCheckAll').onclick = async () => {
   const b = $('kitCheckAll'); b.disabled = true;
   const list = LIB.kits; let n = 0, over = 0;
@@ -4093,7 +4161,7 @@ function renderInstList(){
 }
 $('instFilter').oninput = renderInstList;
 async function openInst(item){
-  if (IT.item && instIsDirty() && !confirm('Discard unsaved changes to this instrument?')) return;
+  if (IT.item && instIsDirty() && !await askYes('Discard unsaved changes to this instrument?')) return;
   let inst; try { inst = SC.parseSin(await item.read()); } catch(e){ alert(`${item.path}: ${e.message}`); return; }
   loadInstEditor(item, inst);
 }
@@ -4121,16 +4189,16 @@ function newInstrument(type){
   if (type!=='normal'){ IT.type = type; if (type==='cymbal') IT.pendLayers = factoryPending(); IT.selLayer = layersOf()[0]?.key; IT.selRange = rangesOf(IT.selLayer)[0]?.key; renderInst(); }
 }
 const factoryPending = (n=5) => SC.factoryRanges(n).map(([lo,hi])=>({lo,hi}));
-$('instNew').onclick = () => {
-  if (IT.item && instIsDirty() && !confirm('You will lose any unsaved changes. Are you sure you would like to create a new instrument file?')) return;
+$('instNew').onclick = async () => {
+  if (IT.item && instIsDirty() && !await askYes('You will lose any unsaved changes. Are you sure you would like to create a new instrument file?')) return;
   $('dlgNewInst').showModal();
 };
 $('newInstCancel').onclick = () => $('dlgNewInst').close();
 $('newInstOk').onclick = () => { $('dlgNewInst').close(); newInstrument($('newInstType').value); };
-function quickInstrument(type='normal'){
+async function quickInstrument(type='normal'){
   // the Editor's Quick Instrument: pick WAV files → they are imported to the SD card and auto-mapped into a new instrument
   if (!sdSource()) return info('<p>Quick Instrument imports your WAV files to the SD card, so connect the SD card first (File → Connect Strike drives…).</p>');
-  if (IT.item && instIsDirty() && !confirm('You will lose any unsaved changes to the current instrument. Continue?')) return;
+  if (IT.item && instIsDirty() && !await askYes('You will lose any unsaved changes to the current instrument. Continue?')) return;
   setView('insts'); newInstrument(type); IT.quick = true; $('zImport').click();
 }
 const instIsDirty = () => IT.inst && (IT.isNew || IT.inst.zones.length!==IT.orig.zones.length || IT.inst.mhead.some((b,i)=>b!==IT.orig.mhead[i]) || IT.inst.header.some((b,i)=>b!==IT.orig.header[i]) || IT.inst.zones.some((z,i)=>!IT.orig.zones[i] || z.some((b,j)=>b!==IT.orig.zones[i][j])) || IT.paths.some((p,i)=>p!==IT.origPaths[i]));
@@ -4200,14 +4268,14 @@ function renderInst(){
   $('hdrType').textContent = inst.header[1] + (inst.header[1]===3 ? ' (hi-hat)' : ''); $('msmpFlags').textContent = Array.from(inst.mhead, SC.hex2).join(' ');
   renderLayers(); renderRanges(); renderSamples(); renderZones(); drawZmap(); renderInstChanges(); updateInstInfo();
 }
-document.querySelectorAll('#instType button').forEach(b => b.onclick = () => {
+document.querySelectorAll('#instType button').forEach(b => b.onclick = async () => {
   const t = b.dataset.t; if (!IT.inst || t===IT.type) return;
   const zs = IT.inst.zones;
   if (zs.length){
     const msg = {normal:'Make this a normal instrument? All zones get the full pedal range and splash marks are removed.',
                  cymbal:'Make this a hi-hat cymbal? Existing zones become one layer; then set each layer’s pedal range.',
                  pedal:'Make this a hi-hat pedal? Existing zones become Chick/Stomp; add Splash samples separately.'}[t];
-    if (!confirm(msg)) return;
+    if (!await askYes(msg)) return;
     for (const z of zs){ if (t!=='cymbal'){ z[10]=0; z[11]=127; } if (t!=='pedal') z[17]=0; }
   }
   IT.inst.header[1] = t==='normal' ? 0 : 3;
@@ -4304,8 +4372,8 @@ $('layerAdd').onclick = async () => {
   IT.pendLayers.push({lo:r[0], hi:r[1]}); IT.selLayer = r[0]+'-'+r[1]; IT.selRange = null;
   renderLayers(); renderRanges(); renderSamples(); drawZmap();
 };
-function deleteLayer(Lr){
-  if (Lr.zones.length && !confirm(`Delete the “${Lr.name}” layer and its ${Lr.zones.length} sample zone(s)?`)) return;
+async function deleteLayer(Lr){
+  if (Lr.zones.length && !await askYes(`Delete the “${Lr.name}” layer and its ${Lr.zones.length} sample zone(s)?`)) return;
   IT.pendLayers = IT.pendLayers.filter(p=>!(p.lo===Lr.lo && p.hi===Lr.hi));
   removeZones(Lr.zones); IT.selLayer = layersOf()[0]?.key; IT.selRange = rangesOf(IT.selLayer)[0]?.key; structChanged();
 }
@@ -4327,7 +4395,7 @@ function renderRanges(){
     row.append(document.createTextNode('Vel '), lo, document.createTextNode('–'), hi);
     row.insertAdjacentHTML('beforeend', `<span class="nm"></span><span class="cnt">${R.zones.length ? R.zones.length+' smp' : 'needs a sample'}</span>`);
     const x = document.createElement('button'); x.className='iconbtn'; x.textContent='✕'; x.title='Delete range and its samples';
-    x.onclick = (e)=>{ e.stopPropagation(); if (R.zones.length && !confirm(`Delete velocity range ${R.lo}–${R.hi} and its ${R.zones.length} sample(s)?`)) return;
+    x.onclick = async (e)=>{ e.stopPropagation(); if (R.zones.length && !await askYes(`Delete velocity range ${R.lo}–${R.hi} and its ${R.zones.length} sample(s)?`)) return;
       IT.pendRanges[L0.key] = (IT.pendRanges[L0.key]||[]).filter(p=>!(p.lo===R.lo && p.hi===R.hi)); removeZones(R.zones); IT.selRange = rangesOf(L0.key)[0]?.key; structChanged(); };
     row.append(x);
     row.onclick = () => { IT.selRange = R.key; renderRanges(); renderSamples(); drawZmap(); };
@@ -4437,7 +4505,7 @@ async function autoMap(nQuick){
   if (!refs.length) return alert('Tick the samples to map in the browser first (all dynamics of one sound, e.g. every snare-centre hit).');
   const n = nQuick || parseInt(await askText(`AUTO-MAP\n\nVelocity ranges for ${refs.length} sample(s)?\nThey are sorted by loudness (first 0.3 s) and spread from quiet (low velocity) to loud. Ranges that get no sample are left out.`, String(Math.min(refs.length, 8))), 10);
   if (!(n>=1 && n<=127)) return;
-  if (!nQuick && L0.zones.length && !confirm(`This replaces the ${L0.zones.length} sample(s) currently in “${L0.name}”. Continue?`)) return;
+  if (!nQuick && L0.zones.length && !await askYes(`This replaces the ${L0.zones.length} sample(s) currently in “${L0.name}”. Continue?`)) return;
   if (IT.inst.zones.length - L0.zones.length + refs.length > 255) return alert('More than 255 zones in total.');
   $('zmapInfo').textContent = 'Measuring loudness…';
   const loud = []; for (const r of refs) loud.push([r, await sampleLoudness(r)]);
@@ -4676,7 +4744,7 @@ async function sortHiHatImports(refs, quick){
   const list = [...groups.values()].sort((a,b)=>a.L.lo-b.L.lo);
   const summary = list.map(g=>`${g.L.name} (${g.L.lo}–${g.L.hi}): ${g.refs.length}`).join('\n') + (unknown.length ? `\nNot recognised (left ticked): ${unknown.length}` : '');
   const replacing = list.filter(g=>g.L.zones.length);
-  if (!confirm(`Put the imported samples into the pedal positions by their file names?\n\n${summary}${replacing.length ? '\n\nThis replaces the samples already in: ' + replacing.map(g=>g.L.name).join(', ') : ''}`)){ refs.forEach(r=>IT.ticks.add(r)); renderBrowser(); return; }
+  if (!await askYes(`Put the imported samples into the pedal positions by their file names?\n\n${summary}${replacing.length ? '\n\nThis replaces the samples already in: ' + replacing.map(g=>g.L.name).join(', ') : ''}`)){ refs.forEach(r=>IT.ticks.add(r)); renderBrowser(); return; }
   for (const g of list){
     IT.ticks = new Set(g.refs);
     IT.selLayer = layersOf().find(l=>l.lo===g.L.lo && l.hi===g.L.hi && (IT.type!=='pedal' || l.key===g.L.key))?.key ?? g.L.key;
@@ -4689,7 +4757,7 @@ async function sortHiHatImports(refs, quick){
 
 /* ---- saving: only user content on the SD card ---- */
 const instBytes = () => SC.buildSin(IT.inst, IT.paths);
-function checkInstBeforeSave(){
+async function checkInstBeforeSave(){
   fixRR();
   if (!IT.inst.zones.length){ alert('The instrument has no samples.'); return false; }
   if (IT.inst.zones.length > 255){ alert('An instrument can hold at most 255 zones.'); return false; }
@@ -4701,14 +4769,14 @@ function checkInstBeforeSave(){
   const scanned = LIB.sources.some(s=>s.samples && s.samples.length);
   const missing = scanned ? IT.paths.filter(p=>!LIB.sampleMap.has(p.toLowerCase())) : [];
   if (missing.length) warn.push(`${missing.length} sample path(s) were not found on the open storage, e.g. ${missing[0]}`);
-  return !warn.length || confirm(warn.join('\n') + '\n\nSave anyway?');
+  return !warn.length || await askYes(warn.join('\n') + '\n\nSave anyway?');
 }
 $('instRevert').onclick = () => { if (!IT.item) return; instDirty.delete(itemKey(IT.item)); if (IT.item.isNew){ IT.item=null; return $('instNew').onclick(); } const it=IT.item; IT.item=null; openInst(it); };
-$('instDownload').onclick = () => { if (IT.inst && checkInstBeforeSave()) download(`${IT.item.name}.sin`, instBytes(), 'application/octet-stream'); };
+$('instDownload').onclick = async () => { if (IT.inst && await checkInstBeforeSave()) download(`${IT.item.name}.sin`, instBytes(), 'application/octet-stream'); };
 $('instSave').onclick = async () => {
-  if (!canWrite(IT.item) || !checkInstBeforeSave()) return;
+  if (!canWrite(IT.item) || !await checkInstBeforeSave()) return;
   const d = instDiff(); if (!d.length && !instIsDirty()) return alert('No changes to save.');
-  if (!confirm(`Overwrite ${IT.item.path} on the SD card?\n\n${d.slice(0,20).join('\n')}`)) return;
+  if (!await askYes(`Overwrite ${IT.item.path} on the SD card?\n\n${d.slice(0,20).join('\n')}`)) return;
   try {
     const orig = await IT.item.read();
     if (!await backupOriginal(IT.item, orig)) return;
@@ -4718,7 +4786,7 @@ $('instSave').onclick = async () => {
   } catch(e){ alert('Save failed: '+e.message); }
 };
 $('instSaveAs').onclick = async () => {
-  if (!IT.inst || !checkInstBeforeSave()) return;
+  if (!IT.inst || !await checkInstBeforeSave()) return;
   const sd = sdSource(); if (!sd) return alert('Open the SD card first: user instruments are saved there.');
   let diskDirs = []; try { const idr = await findDirCI(sd.root, 'Instruments'); if (idr) diskDirs = await listSubdirs(idr); } catch(e){ console.warn('Instruments folder scan failed', e); }
   const relI = (i) => relAfter(i.path, 'Instruments').split('/').slice(0,-1);
@@ -7615,7 +7683,7 @@ const KSCUI = (() => {
     }
     $('kscUp').onclick = () => { p.z = (p.z || 0) + 1; changed(false); };
     $('kscDown').onclick = () => { p.z = (p.z || 0) - 1; changed(false); };
-    $('kscDel').onclick = () => { if (!confirm('Remove ' + p.name + '?')) return; L.pieces = L.pieces.filter(q => q !== p);
+    $('kscDel').onclick = async () => { if (!await askYes('Remove ' + p.name + '?')) return; L.pieces = L.pieces.filter(q => q !== p);
       for (const k of Object.keys(L.pads)) if (L.pads[k][0] === p.id) delete L.pads[k]; sel = null; changed(true); };
   }
   const clampN = (v, a, b) => Math.max(a, Math.min(b, v || a));
@@ -7661,10 +7729,10 @@ const KSCUI = (() => {
   $('kscAdd').onclick = () => { const k = $('kscAddKind').value, n = L.pieces.filter(p => p.kind === k).length + 1;
     const p = { id: k + Date.now().toString(36), name: KIND_NAMES[k].split(' ')[0] + ' ' + n, kind: k, x: 240, y: 140, r: k === 'kick' ? 24 : ['tom', 'snare'].includes(k) ? 26 : 30, shell: [150,18,24], tone: 'dark', z: 5 };
     L.pieces.push(p); sel = p.id; changed(true); };
-  $('kscReset').onclick = () => { if (!confirm('Reset to the standard kit layout (like the stock screen)?\nYou can get your layout back with Undo.')) return;
+  $('kscReset').onclick = async () => { if (!await askYes('Reset to the standard kit layout (like the stock screen)?\nYou can get your layout back with Undo.')) return;
     L = K.defaultLayout(); sel = null; bgCache = null; changed(true); setStatus('Reset to the standard kit. Undo brings your layout back.'); };
-  $('kscPreset').onchange = () => { const v = $('kscPreset').value, name = $('kscPreset').selectedOptions[0].text; $('kscPreset').value = ''; if (!v) return;
-    if (!confirm('Start from the ' + name + ' layout?\nYou can get your layout back with Undo.')) return;
+  $('kscPreset').onchange = async () => { const v = $('kscPreset').value, name = $('kscPreset').selectedOptions[0].text; $('kscPreset').value = ''; if (!v) return;
+    if (!await askYes('Start from the ' + name + ' layout?\nYou can get your layout back with Undo.')) return;
     L = v === 'example7' ? K.exampleLayout() : K.defaultLayout(); sel = null; bgCache = null; changed(true); };
   $('kscSave').onclick = () => download('kit-screen-layout.json', JSON.stringify(L, null, 1), 'application/json');
   $('kscLoad').onclick = async () => { const f = (await pickFiles('.json', false))[0]; if (!f) return;
@@ -8262,7 +8330,7 @@ if (typeof module !== 'undefined') module.exports = SPATCH;
   }
   $('fwRestore').onclick = async () => {
     if (!(await ensureDir())) return;
-    if (!confirm('Put the original Alesis v1.5 files back into the updater folder?')) return;
+    if (!await askYes('Put the original Alesis v1.5 files back into the updater folder?')) return;
     clearOut(); const lines = [];
     try {
       for (const k of ['main', 'trigger']) if (st.files[k]) {
